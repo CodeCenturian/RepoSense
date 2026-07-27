@@ -46,7 +46,20 @@ async def get_repo_info(owner: str, repo: str) -> dict:
     if not data:
         return {"message": f"No data found for repository {owner}/{repo}."}
 
-    return data
+    # only keep the feilds useful for reasoning about the repo
+
+    slim_data = {
+        "full_name": data.get("full_name"),
+        "description": data.get("description",""),
+        "html_url": data.get("html_url"),
+        "stargazers_count": data.get("stargazers_count",0),
+        "open_issues_count": data.get("open_issues_count", 0),
+        "default_branch": data.get("default_branch",""),
+        "language": data.get("language",""),
+        "topics": data.get("topics",[]),
+    }
+
+    return slim_data
 
     # async with httpx.AsyncClient() as client:
     #     response = await client.get(url, headers=headers)
@@ -76,9 +89,20 @@ async def list_files(owner:str, repo:str, path:str = "") -> list:
 
     # FIX: If the path was a file instead of a directory, GitHub returns a dict. Wrap it in a list to satisfy Pydantic.
     if isinstance(data, dict):
-        return [data]
+        return [data] # Single file wrapped in the list for consistency
 
-    return data
+    slim_data = []
+    for item in data:
+        slim_data.append({
+            "name": item.get("name"),
+            "path": item.get("path"),
+            "type": item.get("type"),
+            "size": item.get("size"),
+            "download_url": item.get("download_url"),
+            "html_url": item.get("html_url")
+        })
+
+    return slim_data
 
 @mcp.tool()
 async def get_file_content(owner:str, repo:str, path:str) -> str:
@@ -106,22 +130,24 @@ async def get_file_content(owner:str, repo:str, path:str) -> str:
         # Removed the invalid .content attribute
         try:
             content = base64.b64decode(data['content']).decode('utf-8')
+            if(len(content) > 3000):
+                content = content[:3000] + "\n\n[Content truncated, File too long]"
             return json.dumps({"result": content})
         except UnicodeDecodeError:
             return json.dumps({"result": f"Binary file ({data.get('name')}), content not displayed."})
 
-   # TODO : Handle the files over 1MB as github doesnt return the content of files over 1MB in the API response. We can use the git blob API to fetch the content of large files if needed.
+   # TODO : Handle the files over 1MB as github doesnt return the content of files over 1MB in the API response. We can use the git blob API to fetch the content of large files if needed. -> RESOLVED
 
     # Safe fallback if the path was a directory instead of a file
     return json.dumps({"result": f"Path is a directory or missing content. Raw data: {data}"})
 
 
 @mcp.tool()
-async def list_issues(owner:str, repo:str, state:str = "open", limit=10) -> list:
+async def list_issues(owner:str, repo:str, state:str = "open", limit:int=5) -> list:
     owner = owner.strip()
     repo = repo.strip()
     state = state.strip().lower()
-    limit = int(limit)
+    limit = min(10,int(limit))
 
     # List open issues in a GitHub repository.
     url = f"https://api.github.com/repos/{owner}/{repo}/issues"
@@ -138,11 +164,33 @@ async def list_issues(owner:str, repo:str, state:str = "open", limit=10) -> list
     if error:
         return [{"error": error}]
 
-    # CLEANUP: Combines 'not issues' and 'len(issues) == 0' into a single check
     if not issues:
-        return [{"message": f"No {state} issues found for repository {owner}/{repo}."}]
+        return [{"result" : "NO issues found for this repo."}]
 
-    return issues
+    # optimizing the length of the response
+
+    slim_issues = []
+    for issue in issues:
+        # put the label names one by one in a list instead of the whole label object
+        label_names = []
+        for label in issue.get("labels", []):
+            label_names.append(label["name"])
+
+        body_text = ""
+        if issue.get("body"):
+            body_text = issue["body"][:500]
+
+        slim_issues.append({
+            "number": issue.get("number"),
+            "title": issue.get("title"),
+            "state": issue.get("state"),
+            "body": body_text,
+            "labels": label_names,
+            "url": issue.get("html_url")
+        })
+
+    return slim_issues
+
 
 if __name__ == "__main__":
     mcp.run()

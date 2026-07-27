@@ -24,7 +24,7 @@ async def main():
     chat_response = await agent.ainvoke({
     "messages": [{
         "role": "user",
-        "content": "List the files in the 'langchain' repository owned by 'hwchase17' at the root path."
+        "content": "what are the open issues on facebook/react and how many of them are labeled as 'good first issue'?"
         }]
     })
 
@@ -34,3 +34,4 @@ if __name__ == "__main__":
     import asyncio
     asyncio.run(main())
 
+    
