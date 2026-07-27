@@ -1,18 +1,22 @@
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langgraph.prebuilt import create_react_agent
-from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_groq import ChatGroq
+from dotenv import load_dotenv
+import os
+
+load_dotenv()
 
 client  = MultiServerMCPClient({
     "github": {
         "command" : "python",
-        "args" : ["backend/mcp_servers/github_server.py"],
+        "args" : ["mcp_servers/github_server.py"],
         "transport": "stdio",
     }
 })
 
 async def main():
     tools = await client.get_tools() # Get the tools from the MCP server
-    model = ChatGoogleGenerativeAI(model="gemini-2.5-flash-lite", temperature=0)
+    model = ChatGroq(model="openai/gpt-oss-120b",api_key = os.getenv("GROQ_API_KEY"), temperature=0)
 
     agent = create_react_agent(model, tools)
 
