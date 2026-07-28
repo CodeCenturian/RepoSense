@@ -130,8 +130,10 @@ async def get_file_content(owner:str, repo:str, path:str) -> str:
         # Removed the invalid .content attribute
         try:
             content = base64.b64decode(data['content']).decode('utf-8')
-            if(len(content) > 3000):
-                content = content[:3000] + "\n\n[Content truncated, File too long]"
+
+            #TODO
+            if(len(content) > 1500):
+                content = content[:1500] + "\n\n[Content truncated, File too long]"
             return json.dumps({"result": content})
         except UnicodeDecodeError:
             return json.dumps({"result": f"Binary file ({data.get('name')}), content not displayed."})
@@ -177,8 +179,9 @@ async def list_issues(owner:str, repo:str, state:str = "open", limit:int=5) -> l
             label_names.append(label["name"])
 
         body_text = ""
+        #TODO -> the no of chars are varied
         if issue.get("body"):
-            body_text = issue["body"][:500]
+            body_text = issue["body"][:200]
 
         slim_issues.append({
             "number": issue.get("number"),
