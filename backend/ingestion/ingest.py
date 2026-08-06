@@ -84,13 +84,8 @@ def ingest_text(text,source_name):
 
 
 if __name__ == "__main__":
-    sample_text = """
-    RepoSense is an AI-powered codebase intelligence agent that helps developers
-    understand unfamiliar GitHub repositories. It uses MCP servers to fetch repo
-    data, LangGraph to orchestrate multiple reasoning agents, and Qdrant to store
-    embeddings for semantic search over code and documentation.
-    """
-    ingest_text(sample_text, "sample_text")
+    sample_text = """..."""
+    ingest_text(sample_text, source_name = "test_readme")
 
 
 
