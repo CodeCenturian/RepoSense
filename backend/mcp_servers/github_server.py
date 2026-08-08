@@ -132,8 +132,8 @@ async def get_file_content(owner:str, repo:str, path:str) -> str:
             content = base64.b64decode(data['content']).decode('utf-8')
 
             #TODO
-            if(len(content) > 1500):
-                content = content[:1500] + "\n\n[Content truncated, File too long]"
+            if(len(content) > 1200):
+                content = content[:1200] + "\n\n[Content truncated, File too long]"
             return json.dumps({"result": content})
         except UnicodeDecodeError:
             return json.dumps({"result": f"Binary file ({data.get('name')}), content not displayed."})
