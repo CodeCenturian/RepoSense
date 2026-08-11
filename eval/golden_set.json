@@ -1,0 +1,92 @@
+[
+  {
+    "id": "q1",
+    "question": "How does the order book in CodeCenturian/Low-latency-Order-Book-Engine handle price-time priority matching?",
+    "expected_keywords": ["map", "deque", "FIFO", "price"],
+    "expect_uncertainty": false
+  },
+  {
+    "id": "q2",
+    "question": "What data structure does the Low-latency-Order-Book-Engine use for order cancellation?",
+    "expected_keywords": ["unordered_map", "hash", "O(1)"],
+    "expect_uncertainty": false
+  },
+  {
+    "id": "q3",
+    "question": "What testing framework and CI pipeline does CodeCenturian/Low-latency-Order-Book-Engine use?",
+    "expected_keywords": [],
+    "expect_uncertainty": true
+  },
+  {
+    "id": "q4",
+    "question": "What is the CodeCenturian/Baskit project about?",
+    "expected_keywords": ["MERN", "e-commerce", "online store", "MongoDB"],
+    "expect_uncertainty": false
+  },
+  {
+    "id": "q5",
+    "question": "What relational database does CodeCenturian/Low-latency-Order-Book-Engine use to store trade history?",
+    "expected_keywords": [],
+    "expect_uncertainty": true
+  },
+  {
+    "id": "q6",
+    "question": "What framework is used for the frontend of CodeCenturian/Baskit?",
+    "expected_keywords": ["React"],
+    "expect_uncertainty": false
+  },
+  {
+    "id": "q7",
+    "question": "In the CodeCenturian/Pillar project, what technologies are used for state management and styling?",
+    "expected_keywords": [],
+    "expect_uncertainty": true
+  },
+  {
+    "id": "q8",
+    "question": "Does CodeCenturian/Baskit implement Redis for caching?",
+    "expected_keywords": ["session", "management"],
+    "expect_uncertainty": false
+  },
+  {
+    "id": "q9",
+    "question": "What version of React does CodeCenturian/Pillar use?",
+    "expected_keywords": [],
+    "expect_uncertainty": true
+  },
+  {
+    "id": "q10",
+    "question": "Who is the primary author or maintainer of the CodeCenturian/Baskit and CodeCenturian/Low-latency-Order-Book-Engine repositories?",
+    "expected_keywords": ["CodeCenturian"],
+    "expect_uncertainty": false
+  },
+  {
+    "id": "q11",
+    "question": "What pricing API does CodeCenturian/ThinkYr integrate with?",
+    "expected_keywords": [],
+    "expect_uncertainty": true
+  },
+  {
+    "id": "q12",
+    "question": "What is the primary database technology driving CodeCenturian/Baskit?",
+    "expected_keywords": ["MongoDB", "NoSQL"],
+    "expect_uncertainty": false
+  },
+  {
+    "id": "q13",
+    "question": "How does the Low-latency-Order-Book-Engine handle network socket connections?",
+    "expected_keywords": ["IPC", "bridge", "Node.js", "TypeScript"],
+    "expect_uncertainty": false
+  },
+  {
+    "id": "q14",
+    "question": "What is the main purpose of the CodeCenturian/ThinkYr project?",
+    "expected_keywords": ["productivity", "software", "real-time"],
+    "expect_uncertainty": true
+  },
+  {
+    "id": "q15",
+    "question": "Which backend framework is utilized in the CodeCenturian/Pillar platform?",
+    "expected_keywords": [],
+    "expect_uncertainty": true
+  }
+]
