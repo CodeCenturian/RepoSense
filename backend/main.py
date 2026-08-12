@@ -13,19 +13,13 @@ from agents.graph_agent import build_graph
 # ============================================================================
 # 1. LIFESPAN MANAGEMENT (Build Graph ONCE at Startup)
 # ============================================================================
-# Global variable to store the initialized LangGraph instance across the app lifecycle.
 graph_instance = None
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
     FastAPI Lifespan Context Manager.
-
-    WHY THIS MATTERS:
-    Connecting to Qdrant, GitHub MCP servers, and compiling the LangGraph workflow
-    is computationally expensive. By building the graph once when the app boots,
-    we avoid re-compiling the graph on every single HTTP user request.
+    Builds the LangGraph workflow and database connections once at startup.
     """
     global graph_instance
     print("🚀 Initializing LangGraph agent and external connections...")
@@ -34,7 +28,6 @@ async def lifespan(app: FastAPI):
 
     yield  # The app runs while paused here
 
-    # Cleanup logic (if any) when the server shuts down
     print("🛑 Shutting down RepoSense API...")
 
 
@@ -48,13 +41,10 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS (Cross-Origin Resource Sharing) Setup:
-# Allows your Next.js frontend (running on http://localhost:3000) to communicate with FastAPI.
-# NOTE: Browsers REJECT 'allow_origins=["*"]' when 'allow_credentials=True',
-# so we explicitly specify localhost:3000.
+# CORS Setup: Allows Next.js frontend (localhost:3000) to communicate with FastAPI.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],  # Add your production frontend domain here later
+    allow_origins=["http://localhost:3000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -65,19 +55,13 @@ app.add_middleware(
 # 3. REQUEST SCHEMAS & HELPER FUNCTIONS
 # ============================================================================
 class QueryRequest(BaseModel):
-    """Pydantic model validating incoming JSON request payloads."""
     question: str
 
 
 def extract_text(content) -> str:
     """
     Safely extracts string content from LLM model stream chunks.
-
-    WHY THIS MATTERS:
-    Different LLM providers (e.g., Anthropic Claude vs OpenAI vs Groq) format
-    streamed chunks differently. Sometimes chunk.content is a plain string,
-    but other times it is a list of dictionary blocks (e.g., [{'type': 'text', 'text': 'Hello'}]).
-    This helper ensures the frontend always gets a clean string.
+    Ensures that whether the LLM sends a string or a list of dicts, it parses cleanly.
     """
     if isinstance(content, str):
         return content
@@ -93,7 +77,6 @@ def extract_text(content) -> str:
 # ============================================================================
 @app.get("/health")
 async def health_check():
-    """Simple endpoint to verify the API server is up and running."""
     return {"status": "ok", "service": "RepoSense API"}
 
 
@@ -104,43 +87,38 @@ async def health_check():
 async def stream_agent_execution(request: QueryRequest):
     """
     Streams live reasoning steps, tool calls, and final text tokens to the client.
-
-    USES POST METHOD:
-    We use POST so the client can pass long user questions in the JSON body.
-    On Days 17-18, the Next.js frontend will consume this endpoint using
-    the '@microsoft/fetch-event-source' package.
     """
     if not request.question.strip():
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
 
     async def event_generator():
-        """
-        Asynchronous generator function yielding formatted SSE dictionary blocks.
-        """
+        last_node = None
+        skip_citation = False  # Track if we are currently inside a citation block
+
         try:
-            # Prepare the initial state dictionary expected by your LangGraph agent
             initial_state = {
                 "messages": [{"role": "user", "content": request.question}],
                 "draft_answer": "",
                 "final_answer": ""
             }
 
-            # Emit initial connection status to the frontend UI
+            # Emit initial connection status
             yield {
                 "event": "status",
                 "data": json.dumps({"type": "init", "message": "Agent stream initialized..."})
             }
 
-            # Stream execution events directly from LangGraph using version="v2" of astream_events
             async for event in graph_instance.astream_events(initial_state, version="v2"):
                 kind = event["event"]
-
-                # Check for the specific LangGraph node name from metadata
-                # (Prevents internal LangChain sub-chains from misfiring as main nodes)
                 node_name = event.get("metadata", {}).get("langgraph_node")
 
-                # EVENT 1: Agent Node Execution Started (e.g., researcher, analyst, fact_checker)
+                # EVENT 1: Agent Node Execution Started
                 if kind == "on_chain_start" and node_name in ["researcher", "analyst", "fact_checker"]:
+                    # Dedupe consecutive identical node_start events
+                    if node_name == last_node:
+                        continue
+                    last_node = node_name
+
                     yield {
                         "event": "node_start",
                         "data": json.dumps({
@@ -149,7 +127,7 @@ async def stream_agent_execution(request: QueryRequest):
                         })
                     }
 
-                # EVENT 2: External Tool Call Started (e.g., Qdrant search, GitHub API query)
+                # EVENT 2: External Tool Call Started
                 elif kind == "on_tool_start":
                     yield {
                         "event": "tool_start",
@@ -170,45 +148,57 @@ async def stream_agent_execution(request: QueryRequest):
                         })
                     }
 
-                # EVENT 4: LLM Token Streaming (Real-time output generation)
+                # EVENT 4: LLM Token Streaming
                 elif kind == "on_chat_model_stream":
                     raw_content = event["data"]["chunk"].content
                     text = extract_text(raw_content)
-                    if text:
-                        yield {
-                            "event": "token",
-                            "data": json.dumps({
-                                "type": "token",
-                                "content": text
-                            })
-                        }
 
-            # Emit final completion event when the graph finishes processing
+                    if text:
+                        # --- Stateful Citation Filtering ---
+                        # If we see an opening bracket, turn ON the filter and cut off text after it
+                        if '【' in text or '\u3010' in text:
+                            skip_citation = True
+                            text = text.split('【')[0].split('\u3010')[0]
+
+                        if skip_citation:
+                            # If we see a closing bracket, turn OFF the filter and keep text after it
+                            if '】' in text or '\u3011' in text:
+                                skip_citation = False
+                                parts = text.split('】') if '】' in text else text.split('\u3011')
+                                text = parts[1] if len(parts) > 1 else ""
+                            else:
+                                # Inside the citation, swallow the UUID chunks
+                                text = ""
+
+                        if text:
+                            yield {
+                                "event": "token",
+                                # ensure_ascii=False makes quotes/hyphens readable in terminal
+                                "data": json.dumps({
+                                    "type": "token",
+                                    "content": text
+                                }, ensure_ascii=False)
+                            }
+
+            # Emit completion event
             yield {
                 "event": "done",
                 "data": json.dumps({"type": "done", "message": "Execution complete"})
             }
 
         except Exception as e:
-            # Catch unexpected errors during graph execution and pass them gracefully to SSE
             yield {
                 "event": "error",
                 "data": json.dumps({"type": "error", "message": str(e)})
             }
 
-    # Return the generator inside an EventSourceResponse wrapper
-    # 'X-Accel-Buffering: no' tells reverse proxies (like Nginx, Render, Railway)
-    # NOT to buffer responses, ensuring immediate chunk-by-chunk streaming to the user.
+    # X-Accel-Buffering: no prevents proxy servers from delaying the stream
     return EventSourceResponse(
         event_generator(),
         headers={"X-Accel-Buffering": "no"}
     )
 
 
-# ============================================================================
-# 6. LOCAL SERVER RUNNER
-# ============================================================================
 if __name__ == "__main__":
     import uvicorn
-    # Runs the server locally on http://0.0.0.0:8000 with auto-reload enabled for development
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
