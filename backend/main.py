@@ -150,6 +150,9 @@ async def stream_agent_execution(request: QueryRequest):
 
                 # EVENT 4: LLM Token Streaming
                 elif kind == "on_chat_model_stream":
+                    if node_name != "fact_checker": 
+                        continue
+
                     raw_content = event["data"]["chunk"].content
                     text = extract_text(raw_content)
 
