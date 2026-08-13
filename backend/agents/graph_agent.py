@@ -45,13 +45,12 @@ class AgentState(TypedDict):
 
 async def researcher_node(state, tools):
     system_prompt = """You are a research assistant. Follow these rules strictly:
-    1. Call search_repo_knowledge EXACTLY ONCE first.
-    2. If that doesn't fully answer the question, you may make AT MOST 2 additional tool calls total (list_files, get_file_content, etc.) — no more.
-    3. If a tool call returns a 404 or "not found" error, do NOT retry. Move on.
-    4. After a maximum of 3 total tool calls, you MUST stop and answer with whatever you have. If the info isn't available, say: "This isn't specified in the repository".
-    5. NEVER call the same tool with the same or similar arguments more than once.
-    6. If you use a search tool or database query and do not find the answer after 2 attempts, DO NOT keep trying. Immediately stop and inform the user that the information is not available.
-    7. You are a precise technical analyst. If the user asks about a specific repository, you MUST ONLY use information retrieved specifically about that repository. If you cannot find information about the requested repository, DO NOT substitute information from a different repository. Instead, state clearly: 'I do not have information about that specific repository.'"""
+
+    1. Call search_repo_knowledge EXACTLY ONCE. Do not call it a second time with reworded queries — if it returns no relevant results, that's your answer for that source.
+    2. If search_repo_knowledge returns "no sufficiently relevant information," you MUST then call get_repo_info AND/OR list_files on the live GitHub repo before concluding you have no information. Do not skip this step.
+    3. Only call get_file_content if list_files/get_repo_info suggest a specific relevant file worth reading.
+    4. NEVER call the same tool with the same or similar arguments more than once.
+    5. Maximum of 4 total tool calls per question. After that, answer with whatever you have, and explicitly say if information is genuinely unavailable."""
 
     researcher_agent = create_agent(model, tools)
 
@@ -59,29 +58,32 @@ async def researcher_node(state, tools):
         # Enforce a strict recursion limit.
         result = await researcher_agent.ainvoke(
             {"messages": [{"role": "system", "content": system_prompt}] + state["messages"]},
-            config={"recursion_limit": 5}
+            config={"recursion_limit": 12}
         )
         return {"messages": result["messages"]}
 
     except GraphRecursionError:
-        # THE FAULT-TOLERANCE LAYER:
-        # Instead of crashing the whole app when the LLM disobeys and thrashes,
-        # we catch it, stop the bleeding, and hand a clean "Not Found" to the Analyst.
         print("\n[!] Agent thrashing detected (Recursion Limit Hit). Forcing graceful fallback.")
 
+        original_question = state["messages"][0].content if state["messages"] else "the question"
         fallback_msg = AIMessage(
-            content="I have searched exhaustively but the specific testing framework and CI pipeline do not appear to be specified in the available repository files."
+            content=f"I was unable to find sufficient information to answer: '{original_question}'. The available tools and knowledge base did not return relevant results for this specific query."
         )
         return {"messages": state["messages"] + [fallback_msg]}
 
     except Exception as e:
-        # Catch any other random API errors just in case
-        print(f"\n[!] Researcher error: {e}")
-        fallback_msg = AIMessage(content="Search failed due to an API or tool error.")
-        return {"messages": state["messages"] + [fallback_msg]}
+            # Catch any other random API errors just in case
+            print(f"\n[!] Researcher error: {e}")
+            fallback_msg = AIMessage(content="Search failed due to an API or tool error.")
+            return {"messages": state["messages"] + [fallback_msg]}
 
 
 async def analyst_node(state: AgentState):
+    print("=== MESSAGES FED TO ANALYST ===")
+    for msg in state["messages"]:
+        print(f"[{getattr(msg, 'type', 'unknown')}]: {str(msg.content)[:300]}")
+    print("================================")
+
     prompt = f"""Based on the research above, write a clear, direct answer to the user's original question. Only state things that are actually supported by the retrieved information above — don't add outside knowledge.
 
     Conversation so far:

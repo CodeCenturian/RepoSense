@@ -1,5 +1,6 @@
 import json
 from contextlib import asynccontextmanager
+from typing import List
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -54,9 +55,12 @@ app.add_middleware(
 # ============================================================================
 # 3. REQUEST SCHEMAS & HELPER FUNCTIONS
 # ============================================================================
-class QueryRequest(BaseModel):
-    question: str
+class Message(BaseModel):
+    role: str
+    content: str
 
+class QueryRequest(BaseModel):
+    messages: List[Message]
 
 def extract_text(content) -> str:
     """
@@ -88,8 +92,8 @@ async def stream_agent_execution(request: QueryRequest):
     """
     Streams live reasoning steps, tool calls, and final text tokens to the client.
     """
-    if not request.question.strip():
-        raise HTTPException(status_code=400, detail="Question cannot be empty.")
+    if not request.messages:
+        raise HTTPException(status_code=400, detail="Messages cannot be empty.")
 
     async def event_generator():
         last_node = None
@@ -97,7 +101,7 @@ async def stream_agent_execution(request: QueryRequest):
 
         try:
             initial_state = {
-                "messages": [{"role": "user", "content": request.question}],
+                "messages": [{"role": msg.role, "content": msg.content} for msg in request.messages],
                 "draft_answer": "",
                 "final_answer": ""
             }
@@ -150,7 +154,7 @@ async def stream_agent_execution(request: QueryRequest):
 
                 # EVENT 4: LLM Token Streaming
                 elif kind == "on_chat_model_stream":
-                    if node_name != "fact_checker": 
+                    if node_name != "fact_checker":
                         continue
 
                     raw_content = event["data"]["chunk"].content
