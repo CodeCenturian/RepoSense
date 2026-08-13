@@ -95,6 +95,18 @@ async def analyst_node(state: AgentState):
 async def fact_checker_node(state: AgentState, search_tool):
     draft = state["draft_answer"]
 
+    # ---- Gather what the Researcher actually retrieved via ANY tool call ----
+    # (GitHub live calls + Qdrant searches) — this is the real evidence trail,
+    # not just what's sitting in the vector DB.
+    tool_results = []
+    for msg in state["messages"]:
+        if getattr(msg, "type", None) == "tool":
+            content = str(msg.content)
+            if "NO sufficently relevant information found" not in content:
+                tool_results.append(content[:500])  # truncate to avoid overly long messages
+    researcher_evidence = "\n\n".join(tool_results) if tool_results else "No tool results found in the conversation."
+
+    # ---- Separately, re-check the vector knowledge base ----
     check_result = await search_tool.ainvoke({"query": draft[:200]})
 
     result_text = str(check_result)
@@ -107,16 +119,21 @@ async def fact_checker_node(state: AgentState, search_tool):
         for item in check_result:
             if isinstance(item, dict) and "text" in item:
                 knowledge_snippets.append(item["text"])
-    knowledge_text = "\n\n".join(knowledge_snippets) if knowledge_snippets else "No relevant information found."
+    knowledge_text = "\n\n".join(knowledge_snippets) if knowledge_snippets else "No relevant entries in the vector knowledge base (this repo may not be pre-indexed)."
 
     prompt = f"""Here is a draft answer:
 {draft}
 
-Here is what the knowledge base actually contains on this topic:
+Here is evidence the Researcher actually gathered via tool calls (live GitHub API and/or vector search):
+{researcher_evidence}
+
+Here is what the vector knowledge base separately contains (may be empty if this repo wasn't pre-indexed):
 {knowledge_text}
 
-If the draft answer is well-supported by the knowledge base, repeat it as-is.
-If any part of the draft is NOT supported by the knowledge base, rewrite the answer to remove or flag the unsupported claim.
+Judge the draft answer against the RESEARCHER'S EVIDENCE above, not just the vector knowledge base — the vector knowledge base only covers a few pre-indexed repos, so an empty result there does NOT mean the draft is wrong if it's properly supported by the researcher's tool evidence.
+
+If the draft is well-supported by the researcher's evidence, repeat it as-is.
+If the draft contains claims not supported by ANY evidence gathered, flag or remove those specific claims.
 Final answer:"""
     response = await model.ainvoke(prompt)
     return {"final_answer": response.content}

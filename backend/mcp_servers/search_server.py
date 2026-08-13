@@ -27,8 +27,16 @@ async def search_repo_knowledge(query:str) -> list:
         limit = 3,
     ).points
 
+    # filter out weak matches — don't return results that aren't genuinely relevant
+    SCORE_THRESHOLD = 0.5  # tune this based on testing; cosine similarity, higher = more similar
+    relevant_results = [r for r in results if r.score >= SCORE_THRESHOLD]
+
+    if not relevant_results:
+        return [{"error": "No sufficiently relevant information found in the knowledge base for this query."}]
+
+
     output = []
-    for r in results:
+    for r in relevant_results:
         output.append({
             "id": r.id,
             "score": r.score,
