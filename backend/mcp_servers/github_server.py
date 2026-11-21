@@ -7,8 +7,7 @@ import base64, json
 load_dotenv()
 
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
-if not GITHUB_TOKEN:
-    raise RuntimeError("GITHUB_TOKEN not found in environment variables. Please set it in your .env file.")
+GITHUB_HEADERS = {"Authorization": f"Bearer {GITHUB_TOKEN}"} if GITHUB_TOKEN else {}
 
 mcp = FastMCP("Github Wrapper")
 
@@ -37,7 +36,7 @@ async def get_repo_info(owner: str, repo: str) -> dict:
 
     # Get the basic information of a GitHub repository.
     url = f"https://api.github.com/repos/{owner}/{repo}"
-    headers = {"Authorization": f"Bearer {GITHUB_TOKEN}"}
+    headers = GITHUB_HEADERS
 
     data, error = await handle_http_response(url, headers)
     if error:
@@ -52,7 +51,9 @@ async def get_repo_info(owner: str, repo: str) -> dict:
         "full_name": data.get("full_name"),
         "description": data.get("description",""),
         "html_url": data.get("html_url"),
-        "stargazers_count": data.get("stargazers_count",0),
+        "stargazers_count": data.get("stargazers_count"),
+        "forks_count": data.get("forks_count"),
+        "private": data.get("private"),
         "open_issues_count": data.get("open_issues_count", 0),
         "default_branch": data.get("default_branch",""),
         "language": data.get("language",""),
@@ -74,7 +75,7 @@ async def list_files(owner:str, repo:str, path:str = "") -> list:
 
     # List files in a GitHub repository at a specific path.
     url = f"https://api.github.com/repos/{owner}/{repo}/contents/{path}"
-    headers = {"Authorization": f"Bearer {GITHUB_TOKEN}"}
+    headers = GITHUB_HEADERS
 
     # async with httpx.AsyncClient() as client:
     #     response = await client.get(url, headers=headers)
@@ -112,7 +113,7 @@ async def get_file_content(owner:str, repo:str, path:str) -> str:
 
     # Get the content of a specific file in a GitHub repository.
     url = f"https://api.github.com/repos/{owner}/{repo}/contents/{path}"
-    headers = {"Authorization": f"Bearer {GITHUB_TOKEN}"}
+    headers = GITHUB_HEADERS
 
     # async with httpx.AsyncClient() as client:
     #     response = await client.get(url, headers=headers)
@@ -153,7 +154,7 @@ async def list_issues(owner:str, repo:str, state:str = "open", limit:int=5) -> l
 
     # List open issues in a GitHub repository.
     url = f"https://api.github.com/repos/{owner}/{repo}/issues"
-    headers = {"Authorization": f"Bearer {GITHUB_TOKEN}"}
+    headers = GITHUB_HEADERS
     params = {"state": state, "per_page": limit}
 
     #follow_redirects handles if the repo is a fork and redirects to the original repo, so we can still get the issues
@@ -173,6 +174,8 @@ async def list_issues(owner:str, repo:str, state:str = "open", limit:int=5) -> l
 
     slim_issues = []
     for issue in issues:
+        if "pull_request" in issue:
+            continue
         # put the label names one by one in a list instead of the whole label object
         label_names = []
         for label in issue.get("labels", []):
