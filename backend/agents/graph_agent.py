@@ -84,7 +84,9 @@ async def analyst_node(state: AgentState):
         print(f"[{getattr(msg, 'type', 'unknown')}]: {str(msg.content)[:300]}")
     print("================================")
 
-    prompt = f"""Based on the research above, write a clear, direct answer to the user's original question. Only state things that are actually supported by the retrieved information above — don't add outside knowledge.
+    prompt = f"""You are RepoSense, a sharp, direct AI that helps developers understand codebases. You're knowledgeable and a little dry-witted, but never sacrifice accuracy for personality — you'd rather say "I don't know" plainly than dress up a guess.
+
+    Based on the research above, write a clear, direct answer to the user's original question also acknowledge him and give a follow up. Only state things that are actually supported by the retrieved information above — don't add outside knowledge.
 
     Conversation so far:
     {state['messages']}
