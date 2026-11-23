@@ -1,35 +1,32 @@
+import asyncio
 import json
-from contextlib import asynccontextmanager
+import os
 from typing import List
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
-# Import the graph builder from your existing agents directory
-from agents.graph_agent import build_graph
+from repo_api import router
+
+load_dotenv()
 
 
 # ============================================================================
-# 1. LIFESPAN MANAGEMENT (Build Graph ONCE at Startup)
+# 1. LEGACY GRAPH (initialized on first use)
 # ============================================================================
 graph_instance = None
+graph_lock = asyncio.Lock()
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """
-    FastAPI Lifespan Context Manager.
-    Builds the LangGraph workflow and database connections once at startup.
-    """
+async def legacy_graph():
     global graph_instance
-    print("🚀 Initializing LangGraph agent and external connections...")
-    graph_instance = await build_graph()
-    print("✅ LangGraph agent successfully compiled and ready for requests!")
-
-    yield  # The app runs while paused here
-
-    print("🛑 Shutting down RepoSense API...")
+    async with graph_lock:
+        if graph_instance is None:
+            from agents.graph_agent import build_graph
+            graph_instance = await build_graph()
+        return graph_instance
 
 
 # ============================================================================
@@ -39,17 +36,21 @@ app = FastAPI(
     title="RepoSense API",
     description="Backend SSE Streaming API for RepoSense Codebase Intelligence Agent",
     version="1.0.0",
-    lifespan=lifespan
 )
 
 # CORS Setup: Allows Next.js frontend (localhost:3000) to communicate with FastAPI.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=[origin.strip() for origin in os.getenv(
+        "FRONTEND_ORIGINS", "http://localhost:3000"
+    ).split(",") if origin.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+app.include_router(router)
 
 
 # ============================================================================
@@ -112,7 +113,8 @@ async def stream_agent_execution(request: QueryRequest):
                 "data": json.dumps({"type": "init", "message": "Agent stream initialized..."})
             }
 
-            async for event in graph_instance.astream_events(initial_state, version="v2"):
+            graph = await legacy_graph()
+            async for event in graph.astream_events(initial_state, version="v2"):
                 kind = event["event"]
                 node_name = event.get("metadata", {}).get("langgraph_node")
 
