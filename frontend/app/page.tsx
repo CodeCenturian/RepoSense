@@ -4,6 +4,13 @@ import { useState, useRef, useEffect } from "react";
 import { fetchEventSource } from "@microsoft/fetch-event-source";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import {
+  ArrowDownRight, ArrowRight, ArrowUp, BookOpen, CircleAlert, Code2, ExternalLink,
+  FileCode2, FolderGit2, Github, Layers3, LoaderCircle, RefreshCw, Search, Sparkles, Square,
+} from "lucide-react";
+
+import Navbar from "./components/Navbar";
+import TracePanel from "./components/TracePanel";
 
 export type TraceEvent = {
   type: string;
@@ -14,35 +21,69 @@ export type TraceEvent = {
   input?: string | object;
 };
 
-// Represents a single back-and-forth in the chat
+type Source = { path: string; url: string; snippet: string };
+type Repository = { repo: string; files: number; indexed_at: string; limited: boolean; reused: boolean };
+
+const DEMO_REPOS = [
+  { repo: "CodeCenturian/Baskit", title: "Baskit", description: "Full-stack e-commerce", icon: Layers3 },
+  { repo: "CodeCenturian/Low-latency-Order-Book-Engine", title: "Order Book Engine", description: "C++ price-time matching", icon: Code2 },
+];
+
+const PROMPTS = [
+  "How is this project structured?",
+  "Where does the app start?",
+  "What are its main dependencies?",
+  "How many stars does this repo have?",
+];
+
+async function post<T>(url: string, body: object, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) {
+    throw new Error(typeof data?.detail === "string" ? data.detail : "The API is unavailable. Try again shortly.");
+  }
+  return data;
+}
+
 export type Turn = {
   role: "user" | "assistant";
   content: string;
   trace?: TraceEvent[];
+  sources?: Source[];
   traceExpanded?: boolean;
   error?: string | null;
 };
 
 export default function Home() {
+  const [repoUrl, setRepoUrl] = useState("");
+  const [repository, setRepository] = useState<Repository | null>(null);
+  const [indexing, setIndexing] = useState(false);
+  const [repoError, setRepoError] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [question, setQuestion] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
-  // Auto-scroll to bottom when new messages/tokens arrive
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: loading ? "auto" : "smooth" });
+    if (turns.length > 0) messagesEndRef.current?.scrollIntoView({ block: "end" });
   }, [turns]);
 
-  const stopQuery = () => {
-    if (abortRef.current) {
-      abortRef.current.abort();
-      setLoading(false);
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (textarea) {
+      textarea.style.height = "auto";
+      textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`;
     }
-  };
+  }, [question, repository]);
 
   const toggleTrace = (index: number) => {
     setTurns((prev) => {
@@ -52,214 +93,252 @@ export default function Home() {
     });
   };
 
+  const openRepository = async (url: string, refresh = false) => {
+    if (!url.trim() || indexing || loading) return;
+    setRepoUrl(url);
+    setIndexing(true);
+    setRepoError("");
+    try {
+      const opened = await post<Repository>(`${API_URL}/api/repos`, { url, refresh });
+      setRepository(opened);
+      setTurns([]);
+      setQuestion("");
+    } catch (error) {
+      setRepoError(error instanceof Error ? error.message : "Repository import failed.");
+    } finally {
+      setIndexing(false);
+    }
+  };
+
   const runQuery = async () => {
-    if (!question.trim() || loading) return;
+    if (!repository || !question.trim() || loading || indexing) return;
 
-    // Create the new turns immediately
-    const userTurn: Turn = { role: "user", content: question };
-    const assistantTurn: Turn = { role: "assistant", content: "", trace: [], traceExpanded: true };
-
-    const newTurns = [...turns, userTurn, assistantTurn];
-    setTurns(newTurns);
+    const userTurn: Turn = { role: "user", content: question.trim() };
+    const assistantTurn: Turn = {
+      role: "assistant", content: "", trace: [], traceExpanded: true,
+    };
+    const input = [...turns, userTurn];
+    setTurns([...input, assistantTurn]);
     setQuestion("");
     setLoading(true);
 
     const controller = new AbortController();
     abortRef.current = controller;
+    const messages = input.filter((turn) => turn.content && !turn.error).slice(-5)
+      .map(({ role, content }) => ({ role, content: content.slice(0, 1600) }));
 
-    // Map all history to send to the backend
-    const historyToSend = newTurns
-      .filter((t) => t.content !== "" || t.role === "user")
-      .map((t) => ({ role: t.role, content: t.content }));
-
+    const updateAnswer = (update: (turn: Turn) => Turn) => {
+      if (abortRef.current !== controller) return;
+      setTurns((current) => current.map((turn, index) => index === input.length ? update(turn) : turn));
+    };
     try {
-      await fetchEventSource(`${API_URL}/api/chat/stream`, {
+      let answered = false;
+      await fetchEventSource(`${API_URL}/api/repos/chat/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: historyToSend }), // Sending history array
+        body: JSON.stringify({ repo: repository.repo, messages }),
         signal: controller.signal,
-
-        onmessage(ev) {
-          if (!ev.data) return;
-
-          let data: TraceEvent;
-          try {
-            data = JSON.parse(ev.data);
-          } catch (err) {
-            return;
+        openWhenHidden: true,
+        async onopen(response) {
+          if (!response.ok || !response.headers.get("content-type")?.includes("text/event-stream")) {
+            throw new Error("Live chat is unavailable. Try again shortly.");
           }
-
-          setTurns((prev) => {
-            const lastIndex = prev.length - 1;
-            const lastTurn = prev[lastIndex];
-            let updatedTurn = { ...lastTurn }; // new object, don't mutate the original
-
-            if (data.type === "token") {
-              updatedTurn.content = updatedTurn.content + (data.content ?? "");
-            } else if (["node_start", "tool_start", "tool_end"].includes(data.type)) {
-              updatedTurn.trace = [...(updatedTurn.trace || []), data];
-            } else if (data.type === "done") {
-              updatedTurn.traceExpanded = false;
-              setLoading(false);
-            } else if (data.type === "error") {
-              updatedTurn.error = data.message || "An error occurred.";
-              setLoading(false);
-            }
-
-            const updated = [...prev];
-            updated[lastIndex] = updatedTurn; // replace with the new object, not mutate old one
-            return updated;
-          });
-      },
-
-        onerror(err) {
-          setTurns((prev) => {
-            const updated = [...prev];
-            updated[updated.length - 1].error = "Connection lost or server error.";
-            return updated;
-          });
-          setLoading(false);
-          throw err;
         },
+        onmessage(event) {
+          if (!event.data) return;
+          if (event.event === "node_start") {
+            const step: TraceEvent = JSON.parse(event.data);
+            updateAnswer((turn) => ({ ...turn, trace: [...(turn.trace ?? []), step] }));
+          } else if (event.event === "answer") {
+            const result: { answer: string; sources: Source[] } = JSON.parse(event.data);
+            answered = true;
+            updateAnswer((turn) => ({ ...turn, content: result.answer, sources: result.sources }));
+          } else if (event.event === "error") {
+            const error: { message: string } = JSON.parse(event.data);
+            throw new Error(error.message);
+          }
+        },
+        onclose() {
+          if (!answered) throw new Error("The connection closed before the answer arrived.");
+        },
+        onerror(error) { throw error; },
       });
-    } catch (err: any) {
-      if (err.name === 'AbortError') {
-        console.log("Stream stopped by user");
+      if (controller.signal.aborted) {
+        updateAnswer((turn) => ({ ...turn, error: "Response stopped." }));
+      }
+    } catch (error) {
+      updateAnswer((turn) => ({
+        ...turn,
+        error: controller.signal.aborted ? "Response stopped." :
+          error instanceof Error ? error.message : "Question failed.",
+      }));
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setLoading(false);
       }
     }
   };
 
   return (
-    <main className="min-h-screen bg-[#0A0A0F] text-slate-200 font-sans flex flex-col">
-      <div className="max-w-4xl mx-auto w-full p-8 flex-1 flex flex-col">
-
-        <h1 className="text-3xl font-bold mb-8 text-emerald-400 font-mono tracking-tight text-center">
-          RepoSense
-        </h1>
-
-        {/* Chat History Area */}
-        <div className="flex-1 space-y-8 mb-8">
-          {turns.map((turn, i) => (
-            <div key={i} className={`flex flex-col ${turn.role === "user" ? "items-end" : "items-start"}`}>
-
-              {/* User Bubble */}
-              {turn.role === "user" && (
-                <div className="bg-[#1C1C2E] border border-[#2D2D4E] px-5 py-3 rounded-2xl rounded-tr-sm text-slate-200 max-w-[85%] shadow-sm">
-                  {turn.content}
-                </div>
-              )}
-
-              {/* Assistant Bubble & Trace Panel */}
-              {turn.role === "assistant" && (
-                <div className="max-w-[100%] w-full flex flex-col gap-3">
-
-                  {/* Collapsible Trace Panel */}
-                  {turn.trace && turn.trace.length > 0 && (
-                    <div className="bg-[#1C1C2E]/60 border border-[#2D2D4E] rounded-xl overflow-hidden w-full max-w-xl">
-                      <button
-                        onClick={() => toggleTrace(i)}
-                        className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-400 hover:text-slate-200 flex items-center justify-between transition-colors bg-[#1C1C2E]"
-                      >
-                        <span className="flex items-center gap-2">
-                          <span className={`text-emerald-400 transition-transform ${turn.traceExpanded ? "rotate-90" : ""}`}>
-                            ▶
-                          </span>
-                          Activity Log ({turn.trace.length} steps)
-                          {loading && i === turns.length - 1 && <span className="animate-pulse text-emerald-400">...</span>}
-                        </span>
-                      </button>
-
-                      {turn.traceExpanded && (
-                        <div className="p-4 space-y-2 text-sm text-slate-400 max-h-64 overflow-y-auto border-t border-[#2D2D4E]">
-                          {turn.trace.map((t, j) => (
-                            <div key={j}>
-                              {t.type === "node_start" && <span className="text-blue-400 font-medium">→ {t.node}</span>}
-                              {t.type === "tool_start" && (
-                                <div className="text-yellow-400">
-                                  🔧 {t.tool}
-                                  {t.input && (
-                                    <div className="text-slate-500 text-xs ml-4 mt-1 bg-black/20 p-2 rounded font-mono break-all">
-                                      {typeof t.input === "string" ? t.input : JSON.stringify(t.input)}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                              {t.type === "tool_end" && <span className="text-emerald-400"> ✓ {t.tool} finished</span>}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Assistant Markdown Answer */}
-                  <div className="bg-transparent text-slate-300 w-full pt-2">
-                    {turn.error && (
-                      <div className="bg-red-900/30 border border-red-500 text-red-200 p-4 rounded-xl text-sm font-mono mb-4 inline-block">
-                        🚨 <strong>Error:</strong> {turn.error}
-                      </div>
-                    )}
-
-                    {!turn.content && loading && i === turns.length - 1 && !turn.error ? (
-                      <span className="text-slate-500 font-mono text-sm animate-pulse flex items-center h-8">Generating response...</span>
-                    ) : (
-                      <div className="text-sm md:text-base leading-relaxed">
-                        <ReactMarkdown
-                          remarkPlugins={[remarkGfm]}
-                          components={{
-                            p: ({ node, ...props }) => <p className="mb-4" {...props} />,
-                            ul: ({ node, ...props }) => <ul className="list-disc pl-6 mb-4 marker:text-emerald-400" {...props} />,
-                            ol: ({ node, ...props }) => <ol className="list-decimal pl-6 mb-4 marker:text-emerald-400" {...props} />,
-                            h1: ({ node, ...props }) => <h1 className="text-2xl font-bold mb-3 mt-5 text-emerald-400" {...props} />,
-                            h2: ({ node, ...props }) => <h2 className="text-xl font-bold mb-3 mt-5 text-emerald-300" {...props} />,
-                            h3: ({ node, ...props }) => <h3 className="text-lg font-bold mb-2 mt-4 text-emerald-200" {...props} />,
-                            a: ({ node, ...props }) => <a className="text-blue-400 hover:underline" {...props} />,
-                            code: ({ node, ...props }) => <code className="bg-black/40 px-1.5 py-0.5 rounded text-emerald-200 font-mono text-sm border border-emerald-900/30" {...props} />,
-                            strong: ({ node, ...props }) => <strong className="text-slate-100 font-semibold" {...props} />,
-                          }}
-                        >
-                          {turn.content}
-                        </ReactMarkdown>
-                        {loading && i === turns.length - 1 && <span className="animate-pulse text-emerald-400 ml-1">█</span>}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
+    <div className="app-shell">
+      <Navbar />
+      <main className={repository ? "workspace" : "landing"}>
+        {!repository && (
+          <section className="hero">
+            <div>
+              <h1>Get to know<br />any <em>codebase.</em></h1>
+              <p>Open a public GitHub repo and ask how it works.<br className="desktop-break" /> Follow each answer back to the source.</p>
             </div>
-          ))}
-          <div ref={messagesEndRef} />
-        </div>
-      </div>
+            <div className="hero-art" aria-hidden="true">
+              <div className="art-orbit art-orbit-outer" />
+              <div className="art-orbit art-orbit-inner" />
+              <Sparkles className="art-sparkle" size={31} strokeWidth={1.4} />
+              <div className="art-panel">
+                <div className="art-toolbar"><i /><i /><i /><span><Code2 size={15} /></span></div>
+                <div className="art-files">
+                  <span><FolderGit2 size={17} /> repository</span>
+                  <span><FileCode2 size={15} /> src /</span>
+                  <span><FileCode2 size={15} /> README.md</span>
+                </div>
+              </div>
+              <div className="art-source"><span><BookOpen size={18} /></span><div><b>Source found</b><small>README.md</small></div><ArrowDownRight size={16} /></div>
+            </div>
+          </section>
+        )}
 
-      {/* Sticky Input Footer */}
-      <div className="sticky bottom-0 bg-[#0A0A0F]/90 backdrop-blur-md border-t border-[#2D2D4E]/50 p-6">
-        <div className="max-w-4xl mx-auto flex gap-3">
-          <input
-            className="flex-1 bg-[#1C1C2E] border border-[#2D2D4E] rounded-xl px-5 py-3 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-400 focus:ring-1 focus:ring-emerald-400 transition-all shadow-sm"
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && runQuery()}
-            placeholder={turns.length > 0 ? "Ask a follow-up..." : "Ask about a repo..."}
-          />
-          {loading ? (
-            <button
-              onClick={stopQuery}
-              className="bg-red-500/20 text-red-400 border border-red-500/50 font-semibold px-6 py-3 rounded-xl hover:bg-red-500/30 transition-colors"
-            >
-              Stop
+        <form className="repo-picker" onSubmit={(event) => { event.preventDefault(); void openRepository(repoUrl); }}>
+          <label htmlFor="repo-url">Public GitHub repository</label>
+          <div className="repo-controls">
+            <div className="repo-field">
+              <Github size={19} aria-hidden="true" />
+              <input id="repo-url" type="url" value={repoUrl} maxLength={250} autoComplete="off"
+                onChange={(event) => setRepoUrl(event.target.value)} placeholder="https://github.com/owner/repo" />
+            </div>
+            <button className="button primary" disabled={indexing || loading || !repoUrl.trim()}>
+              {indexing ? "Opening…" : "Open repo"} {indexing ? <LoaderCircle className="spin" size={16} /> : <ArrowRight size={16} />}
             </button>
-          ) : (
-            <button
-              onClick={runQuery}
-              disabled={!question.trim()}
-              className="bg-emerald-400 text-black font-semibold px-8 py-3 rounded-xl disabled:opacity-40 disabled:cursor-not-allowed hover:bg-emerald-300 transition-colors shadow-sm"
-            >
-              Ask
-            </button>
-          )}
-        </div>
-      </div>
-    </main>
+            {repository && (
+              <button className="button secondary" type="button" disabled={indexing || loading}
+                onClick={() => void openRepository(`https://github.com/${repository.repo}`, true)}>
+                <RefreshCw size={15} /> Refresh index
+              </button>
+            )}
+          </div>
+          {indexing && <p className="repo-status" role="status">Checking the index. A new import may take a moment.</p>}
+          {repoError && <p className="feedback" role="alert"><CircleAlert size={16} /> {repoError}</p>}
+        </form>
+
+        {!repository ? (
+          <section className="examples" aria-labelledby="examples-title">
+            <h2 id="examples-title">Try an example</h2>
+            <div className="example-grid">
+              {DEMO_REPOS.map(({ repo, title, description, icon: Icon }) => (
+                <button className="example-card" key={repo} type="button" disabled={indexing}
+                  onClick={() => void openRepository(`https://github.com/${repo}`)}>
+                  <span className="example-icon"><Icon size={20} /></span>
+                  <span className="example-label"><strong>{title}</strong><small>{description}</small></span>
+                  <ArrowRight className="example-arrow" size={17} />
+                </button>
+              ))}
+            </div>
+            <details className="saved-example">
+              <summary><BookOpen size={16} /> Read a saved answer</summary>
+              <h3>How did RepoSense’s original agent work?</h3>
+              <p>The researcher gathers evidence, the analyst drafts an answer, and the fact-checker reviews it before the graph finishes.</p>
+              <a href="https://github.com/CodeCenturian/RepoSense/blob/605754bdba2312e3f3db301d17d326d11e47aa90/backend/agents/graph_agent.py#L164-L174"
+                target="_blank" rel="noreferrer">View the original LangGraph workflow <ExternalLink size={14} /></a>
+            </details>
+          </section>
+        ) : (
+          <section className="chat" aria-label="Repository chat">
+            <header className="repo-heading">
+              <span className="example-icon"><FolderGit2 size={22} /></span>
+              <div>
+                <h1>{repository.repo}</h1>
+                <p>{repository.files} files · Indexed {new Date(repository.indexed_at).toLocaleDateString()}{repository.limited ? " · Limited snapshot" : ""}</p>
+              </div>
+            </header>
+
+            {turns.length === 0 ? (
+              <div className="chat-empty">
+                <span className="example-icon"><Sparkles size={24} /></span>
+                <h2>What would you like to know?</h2>
+                <div className="prompts">
+                  {PROMPTS.map((prompt) => (
+                    <button key={prompt} type="button" disabled={indexing}
+                      onClick={() => { setQuestion(prompt); textareaRef.current?.focus(); }}>
+                      {prompt} <ArrowDownRight size={14} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="messages">
+                {turns.map((turn, index) => (
+                  <article key={index} className={turn.role === "user" ? "user-message" : "answer"}>
+                    {turn.role === "user" ? turn.content : (
+                      <>
+                        <div className="answer-label"><Sparkles size={16} /> RepoSense</div>
+                        {!!turn.trace?.length && (
+                          <TracePanel trace={turn.trace} traceExpanded={!!turn.traceExpanded}
+                            onToggle={() => toggleTrace(index)} isLoading={loading && index === turns.length - 1} failed={!!turn.error} />
+                        )}
+                        {turn.error && <p role="alert" className="feedback"><CircleAlert size={16} /> {turn.error}</p>}
+                        {!turn.content && !turn.error && !turn.trace?.length && <p className="repo-status" role="status"><LoaderCircle className="spin" size={16} /> Starting repository workflow…</p>}
+                        {turn.content && (
+                          <div className="markdown">
+                            <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: () => null }}>{turn.content}</ReactMarkdown>
+                          </div>
+                        )}
+                        {!!turn.sources?.length && (
+                          <div className="sources">
+                            <h3><BookOpen size={16} /> Sources</h3>
+                            <ol>
+                              {turn.sources.map((source, sourceIndex) => (
+                                <li key={source.url}>
+                                  <a href={source.url} target="_blank" rel="noreferrer">
+                                    <span>{sourceIndex + 1}</span><FileCode2 size={16} /><b>{source.path}</b><ExternalLink size={14} />
+                                  </a>
+                                  <details>
+                                    <summary>View excerpt</summary>
+                                    <pre>{source.snippet}</pre>
+                                  </details>
+                                </li>
+                              ))}
+                            </ol>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </article>
+                ))}
+                <div ref={messagesEndRef} />
+              </div>
+            )}
+
+            <form className="composer" onSubmit={(event) => { event.preventDefault(); void runQuery(); }}>
+              <Search size={20} aria-hidden="true" />
+              <textarea ref={textareaRef} rows={1} value={question} maxLength={1600} disabled={indexing}
+                placeholder={turns.length ? "Ask a follow-up question…" : "Ask a question about this repo…"}
+                aria-label="Repository question"
+                onChange={(event) => setQuestion(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    void runQuery();
+                  }
+                }}
+              />
+              {loading ? (
+                <button className="send stop" type="button" aria-label="Stop response" onClick={() => abortRef.current?.abort()}><Square size={17} /></button>
+              ) : (
+                <button className="send" aria-label="Send question" disabled={!question.trim() || indexing}><ArrowUp size={21} /></button>
+              )}
+            </form>
+          </section>
+        )}
+      </main>
+    </div>
   );
 }
