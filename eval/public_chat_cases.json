@@ -1,0 +1,54 @@
+[
+  {
+    "id": "baskit-protect-route",
+    "repo": "CodeCenturian/Baskit",
+    "question": "How does Baskit's protectRoute middleware validate an access token?",
+    "answer_patterns": ["cookie", "jwt\\.verify", "access_token_secret"],
+    "evidence_paths": ["backend/middleware/auth.middleware.js"],
+    "evidence_patterns": ["cookies", "jwt\\.verify", "ACCESS_TOKEN_SECRET"]
+  },
+  {
+    "id": "baskit-refresh-storage",
+    "repo": "CodeCenturian/Baskit",
+    "question": "Where does Baskit store refresh tokens server-side, and what is the key format?",
+    "answer_patterns": ["redis", "refresh_token:"],
+    "evidence_paths": ["backend/controllers/auth.controller.js"],
+    "evidence_patterns": ["redis\\.(set|get)", "refresh_token:"]
+  },
+  {
+    "id": "baskit-token-lifetimes",
+    "repo": "CodeCenturian/Baskit",
+    "question": "What are the configured expiry times of Baskit's access and refresh JWTs?",
+    "answer_patterns": ["15\\s*(minutes?|m\\b)", "7\\s*(days?|d\\b)"],
+    "evidence_paths": ["backend/controllers/auth.controller.js"],
+    "evidence_patterns": ["15m", "7d"]
+  },
+  {
+    "id": "order-book-cancel-index",
+    "repo": "CodeCenturian/Low-latency-Order-Book-Engine",
+    "question": "What C++ container backs order_index_, and what are the two fields in its mapped value?",
+    "answer_patterns": ["unordered_map", "side", "price"],
+    "evidence_paths": ["include/order_book.h"],
+    "evidence_patterns": ["unordered_map", "pair<Side, Price>", "order_index_"]
+  },
+  {
+    "id": "order-book-fifo",
+    "repo": "CodeCenturian/Low-latency-Order-Book-Engine",
+    "question": "At a single price level, how does this engine preserve time priority when inserting and matching orders?",
+    "answer_patterns": ["push_back|append|add.*back|add.*tail", "front|oldest|fifo"],
+    "evidence_paths": ["src/order_book.cpp"],
+    "evidence_patterns": ["push_back", "front\\("]
+  },
+  {
+    "id": "baskit-unknown",
+    "repo": "CodeCenturian/Baskit",
+    "question": "What exact date was Baskit's logo first sketched on paper?",
+    "abstain": true
+  },
+  {
+    "id": "baskit-live-counts",
+    "repo": "CodeCenturian/Baskit",
+    "question": "How many stars and how many forks does Baskit have?",
+    "live_counts": true
+  }
+]
