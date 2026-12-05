@@ -11,10 +11,10 @@
 [![MCP](https://img.shields.io/badge/MCP-Model_Context_Protocol-000000?style=flat-square)](https://modelcontextprotocol.io)
 [![Groq](https://img.shields.io/badge/Groq-gpt--oss--120b-F55036?style=flat-square)](https://groq.com)
 [![Qdrant](https://img.shields.io/badge/Qdrant-Vector_Search-DC244C?style=flat-square&logo=qdrant&logoColor=white)](https://qdrant.tech)
-[![Next.js](https://img.shields.io/badge/Next.js-14-000000?style=flat-square&logo=next.js&logoColor=white)](https://nextjs.org)
+[![Next.js](https://img.shields.io/badge/Next.js-15-000000?style=flat-square&logo=next.js&logoColor=white)](https://nextjs.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-SSE_Streaming-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 
-[Live Demo](#) · [Report Bug](#) · [Request Feature](#)
+[Report an issue](https://github.com/CodeCenturian/RepoSense/issues)
 
 </div>
 
@@ -26,93 +26,123 @@ Most "AI codebase assistant" projects are a single LLM call with some retrieved 
 
 > **An agent should say "I don't know" when it genuinely doesn't know — and a second agent should be checking the first one's work before anything reaches you.**
 
-## ✨ What it does
+## How the public demo works
 
-- 🔍 **Searches before it speaks** — checks a vector database of pre-indexed repo content first, falls back to live GitHub calls if needed
-- 🧠 **Verifies its own claims** — a dedicated Fact Checker agent re-validates every draft answer against real retrieved evidence
-- 🔧 **Built on open protocols** — custom MCP servers expose GitHub access and vector search as standalone, reusable tools
-- 📊 **Measured, not vibes-based** — a golden evaluation set with LLM-as-judge scoring, ~93–100% accuracy
-- ⚡ **Streams live** — watch the agent's reasoning trace (tool calls, node transitions) in real time as it works
+Open a public GitHub repository, wait for indexing, then ask questions about
+the snapshot. The Researcher routes code questions to Qdrant and supported
+live GitHub questions to MCP. The Analyst drafts an answer and the Fact-checker
+checks it against the retrieved evidence. The browser streams stage updates and
+shows links to the source lines behind the answer.
 
-## 🏗️ Architecture
+## Run locally
 
-```mermaid
-flowchart TD
-    A[👤 User Question] --> B[🔬 Researcher Agent]
-    B -->|"1️⃣ tries first"| C[(🗄️ Qdrant<br/>Vector Search)]
-    B -->|"2️⃣ falls back to"| D[🐙 Live GitHub API<br/>files · issues · repo info]
-    C --> E[📝 Analyst Agent]
-    D --> E
-    E -->|drafts an answer| F[✅ Fact Checker Agent]
-    F -->|"re-verifies against<br/>actual retrieved evidence"| G[📡 Streamed Answer<br/>+ Live Reasoning Trace]
+Copy your Qdrant Cloud endpoint and Database API key into the root `.env` as
+`QDRANT_URL` and `QDRANT_API_KEY`. Enable Qdrant Cloud Inference and set
+`GROQ_API_KEY`. A read-only `GITHUB_TOKEN` gives GitHub imports a higher quota.
 
-    style A fill:#1C1C2E,stroke:#10B981,color:#fff
-    style B fill:#1C1C2E,stroke:#3B82F6,color:#fff
-    style C fill:#1C1C2E,stroke:#DC244C,color:#fff
-    style D fill:#1C1C2E,stroke:#F55036,color:#fff
-    style E fill:#1C1C2E,stroke:#3B82F6,color:#fff
-    style F fill:#1C1C2E,stroke:#10B981,color:#fff
-    style G fill:#1C1C2E,stroke:#10B981,color:#fff
+From the root, start the API in one terminal and the frontend in another.
+
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m uvicorn main:app --reload --port 8000
 ```
 
-Three agents run in sequence for every question, each with a distinct job:
+```bash
+cd frontend
+npm ci
+npm run dev
+```
 
-| Agent | Role |
-|---|---|
-| 🔬 **Researcher** | Searches Qdrant first, falls back to live GitHub tools. Hard-capped tool-call limit with a graceful fallback if it can't find an answer. |
-| 📝 **Analyst** | Drafts an answer using *only* what the Researcher actually retrieved — no outside knowledge. |
-| ✅ **Fact Checker** | Independently re-checks the draft against the Researcher's real evidence trail. Flags or rewrites anything unsupported. |
+Open http://localhost:3000.
 
-## 🧰 Tech stack
+## Public demo
 
-| Layer | Tool |
-|---|---|
-| Agent orchestration | LangGraph |
-| Tool protocol | Model Context Protocol (MCP) — 2 custom servers |
-| LLM inference | Groq (`openai/gpt-oss-120b`) |
-| Vector search | Qdrant + `fastembed` (local ONNX embeddings, zero API cost) |
-| Backend | FastAPI + Server-Sent Events streaming |
-| Frontend | Next.js, multi-turn memory, live collapsible reasoning trace |
-| Package management | `uv` (Python), npm (frontend) |
+The current browser uses the public repo import and chat endpoints. Paste a public
+GitHub repository URL, open its index, and ask questions. Imports cover up to
+24 source or documentation files and 100 chunks. Opening the same repo reuses
+its latest published index. **Refresh index** checks for a newer default-branch
+commit. The API publishes the refreshed index only after all chunks are written.
 
-## 🎯 What sets this apart
+### Backend on Render
 
-**It catches its own mistakes.** During testing, the Fact Checker caught the Researcher fabricating a Rust implementation detail for a repo that's actually written in C++ — and flagged it instead of letting it through.
+Enable Cloud Inference on a Qdrant Cloud cluster. Set these server environment
+variables on a Render Free web service with the root directory `backend`.
 
-**It's measured, not just demoed.** A golden evaluation set with automated LLM-as-judge scoring covers both answerable and intentionally unanswerable questions, landing around 93–100% accuracy depending on the run.
+| Variable | Value |
+| --- | --- |
+| `QDRANT_URL` | Qdrant Cloud cluster endpoint |
+| `QDRANT_API_KEY` | Database key with collection read/write access |
+| `GROQ_API_KEY` | Groq API key |
+| `GITHUB_TOKEN` | Optional GitHub token for higher API limits |
+| `FRONTEND_ORIGINS` | Comma-separated frontend origins |
+| `GROQ_MODEL` | Optional override for `openai/gpt-oss-120b` |
 
-## 🐛 A real bug this project surfaced
+- Build command `pip install -r requirements.txt`
+- Start command `uvicorn main:app --host 0.0.0.0 --port $PORT`
+- Health check path `/health`
+
+Use a single API worker for this demo. Import coordination, the answer cache,
+and the 60-call rolling daily model budget live in the API process and reset on
+restart. Completed indexes persist in Qdrant. The chat streams activity from
+the Researcher, Analyst, and Fact-checker, then delivers the checked answer.
+Live star and fork counts and recent open issues use GitHub MCP without model
+calls. An uncached code question can use one draft call and one verification
+call. The original local graph and eval scripts use their own development
+dependencies.
+
+### Frontend on Cloudflare Pages
+
+Set the root directory to `frontend`, build command to `npm run build`,
+and output directory to `out`. Set `NEXT_PUBLIC_API_URL` to the Render service
+origin at build time and include the resulting Pages origin in
+`FRONTEND_ORIGINS` on Render.
+
+To prepare the sample repos, open Baskit and Low-latency-Order-Book-Engine once
+from the deployed site. Verify a live question and source link, then reopen the
+same repo in another browser session to confirm the index is reused.
+
+## Testing the public chat
+
+Run the regression suite from the repository root. It uses the real API routes
+and graph with mocked GitHub, Qdrant, and Groq responses, so it runs without
+provider credentials or token usage.
+
+```bash
+cd backend
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+For the live benchmark, run the API and open Baskit and
+Low-latency-Order-Book-Engine once. From the repository root, run:
+
+```bash
+backend/.venv/bin/python eval/run_public_chat_eval.py --output /tmp/reposense-eval.json
+```
+
+The benchmark reports required answer concepts, citation integrity, supporting
+evidence, abstention, and live counts separately. For cited code, it fetches
+the exact GitHub revision and compares the returned excerpt with the cited
+lines. It checks required concepts and evidence for the included questions.
+A passing case is a result for that fixture and run. Model output, repository
+snapshots, and provider limits can affect later runs. Median answer time
+includes the local API and its upstream calls. Repeated runs can hit the
+checked-answer cache.
+
+The older `eval/run_eval.py` exercises the legacy graph and produces a separate
+report. Use the public chat results for claims about the current browser app.
+
+## Retrieval isolation in the original workflow
 
 Vector similarity search always returns its *closest* matches — even when none of them are actually relevant. Early on, this caused the Fact Checker to see irrelevant chunks from an unrelated repo and conclude an honest "I don't know" must be wrong, then confidently fabricate an answer instead.
 
 **Fix:** added a similarity score threshold to the search tool, so it explicitly returns "no relevant results" instead of always handing back its top-k matches regardless of quality. The kind of failure mode that's easy to miss until you actually test edge cases.
 
-## ⚠️ Known limitations
+## Roadmap
 
-- Only a small set of pre-ingested repos get full RAG-quality answers; others fall back to live GitHub calls (slower, no semantic search)
-- No on-demand ingestion yet — asking about a new repo doesn't add it to the vector database automatically
-- Runs entirely on free-tier infrastructure (Groq, Qdrant Cloud, Koyeb, Vercel), so occasional rate limits under heavy use
-
-## 🚀 Running it locally
-
-```bash
-# Backend
-cd backend
-uv venv
-source .venv/bin/activate
-uv pip install -r requirements.txt
-# set GROQ_API_KEY, GITHUB_TOKEN, QDRANT_URL, QDRANT_API_KEY in .env
-uv run main.py
-
-# Frontend
-cd frontend
-npm install
-npm run dev
-```
-
-## 🗺️ Roadmap
-
-- [ ] On-demand ingestion for repos not yet indexed
+- [x] On-demand ingestion for repos not yet indexed
 - [ ] Linter/static-analysis MCP server — validate suggested fixes, not just describe them
 - [ ] Multi-repo comparison queries
 
