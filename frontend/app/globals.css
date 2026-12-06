@@ -23,7 +23,7 @@ button:disabled { cursor: not-allowed; opacity: .52; }
 .header-inner { width: min(1120px, calc(100% - 48px)); margin: auto; min-height: 72px; display: flex; align-items: center; justify-content: space-between; }
 .brand, .github-link { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; }
 .brand { font-family: 'Manrope', var(--font-sans); font-size: 22px; font-weight: 800; letter-spacing: -.045em; }
-.brand span { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: var(--lavender); color: var(--purple); }
+.brand img { flex: none; }
 .github-link { font-size: 14px; font-weight: 700; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; }
 .github-link:hover, .secondary:hover { background: #f7f3ff; }
 

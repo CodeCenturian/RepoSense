@@ -1,11 +1,12 @@
-import { ArrowUpRight, Code2, Github } from "lucide-react";
+import Image from "next/image";
+import { ArrowUpRight, Github } from "lucide-react";
 
 export default function Navbar() {
   return (
     <header className="site-header">
       <div className="header-inner">
         <a className="brand" href="./" aria-label="RepoSense home">
-          <span><Code2 size={23} strokeWidth={2.3} /></span>
+          <Image src="/reposense-mark.png" alt="" width={38} height={38} unoptimized />
           RepoSense
         </a>
         <a className="github-link" href="https://github.com/CodeCenturian/RepoSense" target="_blank" rel="noreferrer">
