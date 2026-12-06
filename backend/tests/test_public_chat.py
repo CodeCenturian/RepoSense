@@ -89,6 +89,7 @@ class PublicChatTests(unittest.IsolatedAsyncioTestCase):
         self.complete.side_effect = [
             completion("Baskit stores tokens in plaintext. [1]"),
             completion('{"answer": "INSUFFICIENT"}'),
+            completion('{"answer": "INSUFFICIENT"}'),
         ]
         answer = (await self.chat())[-1]
         self.assertNotIn("plaintext", answer["answer"])
@@ -120,6 +121,19 @@ class PublicChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Where does the app start?", verifier_prompt)
         self.assertIn(f"[2] package.json\n{config['chunk']}", verifier_prompt)
         self.assertEqual(self.complete.await_count, 2)
+
+    async def test_independent_review_checks_the_sources_without_the_abstaining_draft(self):
+        self.complete.side_effect = [
+            completion("INSUFFICIENT"),
+            completion('{"answer": "INSUFFICIENT"}'),
+            completion(json.dumps({"answer": DRAFT})),
+        ]
+        answer = (await self.chat())[-1]
+        self.assertEqual(answer["answer"], DRAFT)
+        self.assertEqual(self.complete.await_count, 3)
+        final_prompt = self.complete.call_args.kwargs["messages"][-1]["content"]
+        self.assertIn(SOURCE["chunk"], final_prompt)
+        self.assertNotIn("INSUFFICIENT", final_prompt)
 
     async def test_truncated_verification_preserves_sources_without_caching_answer(self):
         self.complete.side_effect = [
