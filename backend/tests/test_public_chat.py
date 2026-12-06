@@ -35,7 +35,7 @@ class PublicChatTests(unittest.IsolatedAsyncioTestCase):
         self.search = AsyncMock(return_value=[SimpleNamespace(payload=SOURCE)])
         self.complete = AsyncMock(side_effect=[
             completion("The middleware reads the accessToken cookie and verifies it with jwt.verify [1]."),
-            completion("SUPPORTED"),
+            completion('{"supported": true}'),
         ])
 
         @asynccontextmanager
@@ -45,6 +45,7 @@ class PublicChatTests(unittest.IsolatedAsyncioTestCase):
         self.budget = Mock(return_value=True)
         self.index = AsyncMock(return_value={"repo": REPO, "snapshot": SNAPSHOT})
         for patcher in (
+            patch.dict("os.environ", {"GROQ_MODEL": repo_workflow.DEFAULT_MODEL}),
             patch.object(repo_api, "read_index", self.index),
             patch.object(repo_api, "answers", OrderedDict()),
             patch.object(repo_api, "workflow", repo_workflow.build_workflow(self.budget)),
@@ -75,6 +76,7 @@ class PublicChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.search.call_args.args[0], SNAPSHOT)
         self.assertEqual(self.complete.await_count, 2)
         self.assertEqual(self.complete.call_args.kwargs["max_completion_tokens"], 512)
+        self.assertEqual(self.complete.call_args.kwargs["response_format"], repo_workflow.VERDICT_FORMAT)
 
     async def test_json_endpoint_reuses_verified_answer_without_model_calls(self):
         first = (await self.chat())[-1]
@@ -84,7 +86,10 @@ class PublicChatTests(unittest.IsolatedAsyncioTestCase):
         self.search.assert_awaited_once()
 
     async def test_fact_checker_withholds_a_draft_rejected_by_verifier(self):
-        self.complete.side_effect = [completion("Baskit stores tokens in plaintext. [1]"), completion("UNSUPPORTED")]
+        self.complete.side_effect = [
+            completion("Baskit stores tokens in plaintext. [1]"),
+            completion('{"supported": false}'),
+        ]
         answer = (await self.chat())[-1]
         self.assertNotIn("plaintext", answer["answer"])
         self.assertIn("couldn’t verify", answer["answer"])
@@ -101,7 +106,7 @@ class PublicChatTests(unittest.IsolatedAsyncioTestCase):
     async def test_truncated_verification_preserves_sources_without_caching_answer(self):
         self.complete.side_effect = [
             completion("The middleware verifies the token with jwt.verify [1]."),
-            completion("SUPPORTED", finish_reason="length"),
+            completion('{"supported": true}', finish_reason="length"),
         ]
         with self.assertLogs(repo_workflow.logger, level="WARNING") as logs:
             answer = (await self.chat())[-1]
@@ -109,6 +114,16 @@ class PublicChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(answer["sources"][0]["url"], SOURCE["url"])
         self.assertIn("completion limit during answer verification", logs.output[0])
         self.assertFalse(repo_api.answers)
+
+    async def test_custom_model_can_return_plain_text_verdict(self):
+        self.complete.side_effect = [
+            completion("The middleware verifies the token with jwt.verify [1]."),
+            completion("SUPPORTED"),
+        ]
+        with patch.dict("os.environ", {"GROQ_MODEL": "custom-model"}):
+            answer = (await self.chat())[-1]
+        self.assertIn("jwt.verify", answer["answer"])
+        self.assertNotIn("response_format", self.complete.call_args.kwargs)
 
     async def test_missing_evidence_skips_model_authorship(self):
         self.search.return_value = []
