@@ -21,6 +21,7 @@ SOURCE = {
     "chunk": "token = request.cookies['accessToken']\nreturn jwt.verify(token, ACCESS_SECRET)",
 }
 QUESTION = "How is the access token verified?"
+DRAFT = "The middleware reads the accessToken cookie and verifies it with jwt.verify [1]."
 STAGES = ["Researcher", "Analyst", "Fact-checker"]
 
 
@@ -34,8 +35,8 @@ class PublicChatTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.search = AsyncMock(return_value=[SimpleNamespace(payload=SOURCE)])
         self.complete = AsyncMock(side_effect=[
-            completion("The middleware reads the accessToken cookie and verifies it with jwt.verify [1]."),
-            completion('{"supported": true}'),
+            completion(DRAFT),
+            completion(json.dumps({"answer": DRAFT})),
         ])
 
         @asynccontextmanager
@@ -75,8 +76,7 @@ class PublicChatTests(unittest.IsolatedAsyncioTestCase):
         self.search.assert_awaited_once()
         self.assertEqual(self.search.call_args.args[0], SNAPSHOT)
         self.assertEqual(self.complete.await_count, 2)
-        self.assertEqual(self.complete.call_args.kwargs["max_completion_tokens"], 512)
-        self.assertEqual(self.complete.call_args.kwargs["response_format"], repo_workflow.VERDICT_FORMAT)
+        self.assertEqual(self.complete.call_args.kwargs["response_format"], repo_workflow.CHECKED_ANSWER_FORMAT)
 
     async def test_json_endpoint_reuses_verified_answer_without_model_calls(self):
         first = (await self.chat())[-1]
@@ -88,7 +88,7 @@ class PublicChatTests(unittest.IsolatedAsyncioTestCase):
     async def test_fact_checker_withholds_a_draft_rejected_by_verifier(self):
         self.complete.side_effect = [
             completion("Baskit stores tokens in plaintext. [1]"),
-            completion('{"supported": false}'),
+            completion('{"answer": "INSUFFICIENT"}'),
         ]
         answer = (await self.chat())[-1]
         self.assertNotIn("plaintext", answer["answer"])
@@ -96,17 +96,35 @@ class PublicChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(answer["sources"][0]["snippet"], SOURCE["chunk"])
         self.assertFalse(repo_api.answers)
 
-    async def test_out_of_range_citation_is_rejected_without_spending_verifier_tokens(self):
-        self.complete.side_effect = [completion("A real citation [1] plus a fabricated citation [9].")]
+    async def test_out_of_range_citation_in_checked_answer_is_rejected(self):
+        self.complete.side_effect = [
+            completion(DRAFT),
+            completion('{"answer": "A real citation [1] plus a fabricated citation [9]."}'),
+        ]
         answer = (await self.chat())[-1]
         self.assertIn("couldn’t verify", answer["answer"])
-        self.complete.assert_awaited_once()
         self.assertFalse(repo_api.answers)
+
+    async def test_fact_checker_uses_other_excerpts_to_salvage_partial_answer(self):
+        docs = {**SOURCE, "path": "README.md", "chunk": "Start the backend with npm run dev."}
+        config = {**SOURCE, "path": "package.json", "chunk": '{"scripts": {"dev": "node app.js"}}'}
+        self.search.return_value = [SimpleNamespace(payload=source) for source in (docs, config)]
+        revised = "Run `npm run dev` [1]. The script starts `app.js` [2]."
+        self.complete.side_effect = [
+            completion("Run `npm run dev`. The server listens on port 3000 [1]."),
+            completion(json.dumps({"answer": revised})),
+        ]
+        answer = (await self.chat("Where does the app start?"))[-1]
+        self.assertEqual(answer["answer"], revised)
+        verifier_prompt = self.complete.call_args.kwargs["messages"][-1]["content"]
+        self.assertIn("Where does the app start?", verifier_prompt)
+        self.assertIn(f"[2] package.json\n{config['chunk']}", verifier_prompt)
+        self.assertEqual(self.complete.await_count, 2)
 
     async def test_truncated_verification_preserves_sources_without_caching_answer(self):
         self.complete.side_effect = [
             completion("The middleware verifies the token with jwt.verify [1]."),
-            completion('{"supported": true}', finish_reason="length"),
+            completion(json.dumps({"answer": DRAFT}), finish_reason="length"),
         ]
         with self.assertLogs(repo_workflow.logger, level="WARNING") as logs:
             answer = (await self.chat())[-1]
@@ -115,11 +133,8 @@ class PublicChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("completion limit during answer verification", logs.output[0])
         self.assertFalse(repo_api.answers)
 
-    async def test_custom_model_can_return_plain_text_verdict(self):
-        self.complete.side_effect = [
-            completion("The middleware verifies the token with jwt.verify [1]."),
-            completion("SUPPORTED"),
-        ]
+    async def test_custom_model_can_return_plain_text_answer(self):
+        self.complete.side_effect = [completion(DRAFT), completion(DRAFT)]
         with patch.dict("os.environ", {"GROQ_MODEL": "custom-model"}):
             answer = (await self.chat())[-1]
         self.assertIn("jwt.verify", answer["answer"])
