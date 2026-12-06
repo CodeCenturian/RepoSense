@@ -146,7 +146,16 @@ def build_workflow(generation_available):
         except GroqError as exc:
             logger.warning("Groq client failed during %s (%s)", stage, type(exc).__name__)
             return None
-        return response.choices[0].message.content if response.choices else None
+        if not response.choices:
+            logger.warning("Groq returned no choices during %s", stage)
+            return None
+        choice = response.choices[0]
+        if choice.finish_reason == "length":
+            logger.warning("Groq reached the %s-token completion limit during %s", limit, stage)
+            return None
+        if not choice.message.content:
+            logger.warning("Groq returned empty content during %s", stage)
+        return choice.message.content
 
     async def analyst(state: State):
         if "metadata" in state:
@@ -227,7 +236,7 @@ def build_workflow(generation_available):
             logger.info("The draft abstained or had no valid citations")
             return {"result": fallback}
 
-        # Check only the excerpts the draft relies on. A small verdict avoids a second generated answer.
+        # The completion budget also needs room for GPT-OSS reasoning before the verdict.
         evidence = [(i, sources[i - 1]) for i in sorted(cited)]
         verdict = await complete(
             "answer verification",
@@ -236,7 +245,7 @@ def build_workflow(generation_available):
             f"Draft:\n{draft}\n\nCited excerpts:\n" + "\n\n".join(
                 f"[{i}] {source['path']}\n{source['snippet']}" for i, source in evidence
             ),
-            120,
+            512,
         )
         if not verdict or verdict.strip().upper() != "SUPPORTED":
             if verdict:

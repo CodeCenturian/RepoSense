@@ -24,8 +24,10 @@ QUESTION = "How is the access token verified?"
 STAGES = ["Researcher", "Analyst", "Fact-checker"]
 
 
-def completion(text):
-    return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))])
+def completion(text, finish_reason="stop"):
+    return SimpleNamespace(choices=[SimpleNamespace(
+        message=SimpleNamespace(content=text), finish_reason=finish_reason,
+    )])
 
 
 class PublicChatTests(unittest.IsolatedAsyncioTestCase):
@@ -72,7 +74,7 @@ class PublicChatTests(unittest.IsolatedAsyncioTestCase):
         self.search.assert_awaited_once()
         self.assertEqual(self.search.call_args.args[0], SNAPSHOT)
         self.assertEqual(self.complete.await_count, 2)
-        self.assertEqual(self.complete.call_args.kwargs["max_completion_tokens"], 120)
+        self.assertEqual(self.complete.call_args.kwargs["max_completion_tokens"], 512)
 
     async def test_json_endpoint_reuses_verified_answer_without_model_calls(self):
         first = (await self.chat())[-1]
@@ -94,6 +96,18 @@ class PublicChatTests(unittest.IsolatedAsyncioTestCase):
         answer = (await self.chat())[-1]
         self.assertIn("couldn’t verify", answer["answer"])
         self.complete.assert_awaited_once()
+        self.assertFalse(repo_api.answers)
+
+    async def test_truncated_verification_preserves_sources_without_caching_answer(self):
+        self.complete.side_effect = [
+            completion("The middleware verifies the token with jwt.verify [1]."),
+            completion("SUPPORTED", finish_reason="length"),
+        ]
+        with self.assertLogs(repo_workflow.logger, level="WARNING") as logs:
+            answer = (await self.chat())[-1]
+        self.assertIn("couldn’t verify", answer["answer"])
+        self.assertEqual(answer["sources"][0]["url"], SOURCE["url"])
+        self.assertIn("completion limit during answer verification", logs.output[0])
         self.assertFalse(repo_api.answers)
 
     async def test_missing_evidence_skips_model_authorship(self):
