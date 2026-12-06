@@ -90,8 +90,9 @@ restart. Completed indexes persist in Qdrant. The chat streams activity from
 the Researcher, Analyst, and Fact-checker, then delivers the checked answer.
 Live star and fork counts and recent open issues use GitHub MCP without model
 calls. An uncached code question uses a draft and a verification call when
-evidence is available. If verification finds insufficient evidence, the
-Fact-checker can review the excerpts once more without the draft. The
+evidence is available. If the check cannot produce a cited answer, the
+Fact-checker can search for more excerpts and review the evidence independently
+before returning a fallback. The
 original local graph and eval scripts use their own development
 dependencies.
 

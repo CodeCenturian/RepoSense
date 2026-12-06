@@ -98,9 +98,11 @@ class PublicChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(repo_api.answers)
 
     async def test_out_of_range_citation_in_checked_answer_is_rejected(self):
+        invalid_answer = completion('{"answer": "A real citation [1] plus a fabricated citation [9]."}')
         self.complete.side_effect = [
             completion(DRAFT),
-            completion('{"answer": "A real citation [1] plus a fabricated citation [9]."}'),
+            invalid_answer,
+            invalid_answer,
         ]
         answer = (await self.chat())[-1]
         self.assertIn("couldn’t verify", answer["answer"])
@@ -122,30 +124,49 @@ class PublicChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(f"[2] package.json\n{config['chunk']}", verifier_prompt)
         self.assertEqual(self.complete.await_count, 2)
 
-    async def test_independent_review_checks_the_sources_without_the_abstaining_draft(self):
+    async def test_independent_review_finds_additional_evidence_on_first_request(self):
+        documentation = {
+            "path": "README.md",
+            "url": f"https://github.com/{REPO}/blob/{SHA}/README.md#L8-L8",
+            "chunk": "Start the backend with pnpm dev.",
+        }
+        self.search.side_effect = [
+            [SimpleNamespace(payload=SOURCE)],
+            [SimpleNamespace(payload=SOURCE), SimpleNamespace(payload=documentation)],
+        ]
+        checked_answer = "Run `pnpm dev` to start the backend [2]."
         self.complete.side_effect = [
             completion("INSUFFICIENT"),
             completion('{"answer": "INSUFFICIENT"}'),
-            completion(json.dumps({"answer": DRAFT})),
+            completion(json.dumps({"answer": checked_answer})),
         ]
-        answer = (await self.chat())[-1]
-        self.assertEqual(answer["answer"], DRAFT)
+        question = "How do I start the backend?"
+        answer = (await self.chat(question))[-1]
+        self.assertEqual(answer["answer"], checked_answer)
+        self.assertEqual([source["url"] for source in answer["sources"]], [SOURCE["url"], documentation["url"]])
+        self.search.assert_awaited_with(SNAPSHOT, question, limit=10)
         self.assertEqual(self.complete.await_count, 3)
         final_prompt = self.complete.call_args.kwargs["messages"][-1]["content"]
-        self.assertIn(SOURCE["chunk"], final_prompt)
+        self.assertIn(f"[2] README.md\n{documentation['chunk']}", final_prompt)
         self.assertNotIn("INSUFFICIENT", final_prompt)
 
-    async def test_truncated_verification_preserves_sources_without_caching_answer(self):
+    async def test_truncated_verification_recovers_before_returning_an_answer(self):
         self.complete.side_effect = [
             completion("The middleware verifies the token with jwt.verify [1]."),
             completion(json.dumps({"answer": DRAFT}), finish_reason="length"),
+            completion(json.dumps({"answer": DRAFT})),
         ]
         with self.assertLogs(repo_workflow.logger, level="WARNING") as logs:
             answer = (await self.chat())[-1]
-        self.assertIn("couldn’t verify", answer["answer"])
+        self.assertEqual(answer["answer"], DRAFT)
         self.assertEqual(answer["sources"][0]["url"], SOURCE["url"])
         self.assertIn("completion limit during answer verification", logs.output[0])
-        self.assertFalse(repo_api.answers)
+
+    async def test_empty_draft_can_be_recovered_using_the_initial_sources(self):
+        self.complete.side_effect = [completion(None), completion(json.dumps({"answer": DRAFT}))]
+        answer = (await self.chat())[-1]
+        self.assertEqual(answer["answer"], DRAFT)
+        self.search.assert_awaited_once()
 
     async def test_custom_model_can_return_plain_text_answer(self):
         self.complete.side_effect = [completion(DRAFT), completion(DRAFT)]

@@ -184,7 +184,7 @@ async def import_repo(url, refresh=False, available_at=0.0):
     return index, False
 
 
-async def search_index(snapshot, question):
+async def search_index(snapshot, question, *, limit=5):
     client = database()
     repo, _, _ = snapshot.rpartition("@")
     options = {
@@ -193,7 +193,7 @@ async def search_index(snapshot, question):
             must=[models.FieldCondition(key="snapshot", match=models.MatchValue(value=snapshot))],
             must_not=[models.HasIdCondition(has_id=[point_id(repo)])],
         ),
-        "limit": 5,
+        "limit": limit,
         "with_payload": True,
     }
     try:
