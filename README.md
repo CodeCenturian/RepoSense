@@ -93,16 +93,29 @@ calls. An uncached code question can use one draft call and one verification
 call. The original local graph and eval scripts use their own development
 dependencies.
 
-### Frontend on Cloudflare Pages
+### Frontend on Cloudflare
 
 Set the root directory to `frontend`, build command to `npm run build`,
-and output directory to `out`. Set `NEXT_PUBLIC_API_URL` to the Render service
-origin at build time and include the resulting Pages origin in
-`FRONTEND_ORIGINS` on Render.
+and static assets directory to `out`. For a Workers deployment, set
+`NEXT_PUBLIC_API_URL` under **Build variables** to the Render service origin
+(for example, `https://your-service.onrender.com`), then rebuild and redeploy.
+Next.js embeds that value in the browser bundle during the build.
+
+Set `FRONTEND_ORIGINS` on Render to the exact Cloudflare site origin, with
+no trailing slash. For this project's Workers deployment, use
+`https://reposense.ashutoshprojects.workers.dev`. If you use Pages or a custom
+domain, add its origin to the comma-separated list too.
+
+If opening a repo fails, check that the backend's `/health` endpoint returns
+the RepoSense API health response. Then check the browser's network panel for
+the `OPTIONS /api/repos` request. Its response should have an
+`Access-Control-Allow-Origin` header matching the deployed frontend origin.
 
 To prepare the sample repos, open Baskit and Low-latency-Order-Book-Engine once
 from the deployed site. Verify a live question and source link, then reopen the
 same repo in another browser session to confirm the index is reused.
+If a code question returns excerpts with the “couldn’t verify” message,
+check the backend logs for Groq errors or the daily model call limit.
 
 ## Testing the public chat
 

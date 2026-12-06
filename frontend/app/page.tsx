@@ -36,6 +36,33 @@ const PROMPTS = [
   "How many stars does this repo have?",
 ];
 
+function apiEndpoint(path: string) {
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+  const configured = process.env.NEXT_PUBLIC_API_URL?.trim();
+  if (!configured && !local) {
+    throw new Error("The API URL is missing. Set NEXT_PUBLIC_API_URL in the Cloudflare build and redeploy.");
+  }
+
+  let origin: URL;
+  try {
+    origin = new URL(configured || "http://localhost:8000");
+  } catch {
+    throw new Error("NEXT_PUBLIC_API_URL must be an absolute backend URL.");
+  }
+  if (!local && (origin.protocol !== "https:" ||
+      ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))) {
+    throw new Error("NEXT_PUBLIC_API_URL must point to the public HTTPS backend.");
+  }
+  return new URL(path, origin).href;
+}
+
+function requestError(error: unknown, fallback: string) {
+  if (error instanceof TypeError) {
+    return "Could not connect to the RepoSense API. Check that the backend is running and allows this site’s origin.";
+  }
+  return error instanceof Error ? error.message : fallback;
+}
+
 async function post<T>(url: string, body: object, signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, {
     method: "POST",
@@ -71,8 +98,6 @@ export default function Home() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-
   useEffect(() => {
     if (turns.length > 0) messagesEndRef.current?.scrollIntoView({ block: "end" });
   }, [turns]);
@@ -99,12 +124,12 @@ export default function Home() {
     setIndexing(true);
     setRepoError("");
     try {
-      const opened = await post<Repository>(`${API_URL}/api/repos`, { url, refresh });
+      const opened = await post<Repository>(apiEndpoint("/api/repos"), { url, refresh });
       setRepository(opened);
       setTurns([]);
       setQuestion("");
     } catch (error) {
-      setRepoError(error instanceof Error ? error.message : "Repository import failed.");
+      setRepoError(requestError(error, "Repository import failed."));
     } finally {
       setIndexing(false);
     }
@@ -133,7 +158,7 @@ export default function Home() {
     };
     try {
       let answered = false;
-      await fetchEventSource(`${API_URL}/api/repos/chat/stream`, {
+      await fetchEventSource(apiEndpoint("/api/repos/chat/stream"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ repo: repository.repo, messages }),
@@ -170,7 +195,7 @@ export default function Home() {
       updateAnswer((turn) => ({
         ...turn,
         error: controller.signal.aborted ? "Response stopped." :
-          error instanceof Error ? error.message : "Question failed.",
+          requestError(error, "Question failed."),
       }));
     } finally {
       if (abortRef.current === controller) {

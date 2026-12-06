@@ -41,7 +41,7 @@ app = FastAPI(
 # CORS Setup: Allows Next.js frontend (localhost:3000) to communicate with FastAPI.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in os.getenv(
+    allow_origins=[origin.strip().rstrip("/") for origin in os.getenv(
         "FRONTEND_ORIGINS", "http://localhost:3000"
     ).split(",") if origin.strip()],
     allow_credentials=True,
